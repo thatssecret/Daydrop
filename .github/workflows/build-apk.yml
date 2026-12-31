@@ -52,11 +52,28 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.jks"
-          KEYSTORE_PATH="$RUNNER_TEMP/release.jks" ./gradlew :app:assembleRelease --stacktrace
+          # remove spaces and line breaks picked up while copy-pasting secrets
+          trim() { printf '%s' "$1" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//'; }
+          export KEYSTORE_PASSWORD="$(trim "$KEYSTORE_PASSWORD")"
+          export KEY_ALIAS="$(trim "$KEY_ALIAS")"
+          export KEY_PASSWORD="$(trim "$KEY_PASSWORD")"
+          export KEYSTORE_PATH="$RUNNER_TEMP/release.jks"
+          fail() { echo "::error::$1"; exit 1; }
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_PATH" \
+            || fail "KEYSTORE_BASE64 is not valid. Paste the whole text of KEYSTORE_BASE64.txt."
+          keytool -list -keystore "$KEYSTORE_PATH" -storepass:env KEYSTORE_PASSWORD > /dev/null \
+            || fail "KEYSTORE_PASSWORD is wrong, or KEYSTORE_BASE64 is incomplete."
+          keytool -list -keystore "$KEYSTORE_PATH" -storepass:env KEYSTORE_PASSWORD -alias "$KEY_ALIAS" > /dev/null \
+            || fail "KEY_ALIAS is wrong. It should match the alias in your credentials file."
+          keytool -importkeystore -noprompt -srckeystore "$KEYSTORE_PATH" -srcstorepass:env KEYSTORE_PASSWORD \
+            -srcalias "$KEY_ALIAS" -srckeypass:env KEY_PASSWORD -destkeystore "$RUNNER_TEMP/check.p12" \
+            -deststoretype PKCS12 -deststorepass:env KEYSTORE_PASSWORD > /dev/null \
+            || fail "KEY_PASSWORD is wrong."
+          ./gradlew :app:assembleRelease --stacktrace
       - uses: actions/upload-artifact@v4
         if: env.KEYSTORE_BASE64 != ''
         with:
           name: daydrop-release-apk
           path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
+          
