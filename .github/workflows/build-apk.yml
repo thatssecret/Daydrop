@@ -10,6 +10,16 @@ jobs:
       KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
     steps:
       - uses: actions/checkout@v4
+      - name: Find the project (unzips it if needed)
+        run: |
+          if [ ! -f settings.gradle.kts ]; then
+            count=$(find . -maxdepth 2 -iname '*DAYDROP*PROJECT*.zip' | wc -l)
+            if [ "$count" -gt 1 ]; then echo "::error::More than one project ZIP found. Keep only the newest."; exit 1; fi
+            find . -maxdepth 2 -iname '*DAYDROP*PROJECT*.zip' -exec unzip -oq {} -x '.github/*' \;
+          fi
+          file=$(find . -name settings.gradle.kts | head -n 1)
+          if [ -z "$file" ]; then echo "::error::Project not found. Upload DAYDROP_FINAL_PROJECT.zip to the repository."; exit 1; fi
+          echo "PROJECT_DIR=$(dirname "$file")" >> "$GITHUB_ENV"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -22,18 +32,21 @@ jobs:
         with:
           gradle-version: '8.14.3'
       - name: Create the Gradle wrapper
+        working-directory: ${{ env.PROJECT_DIR }}
         run: |
           gradle wrapper --gradle-version 8.14.3
           chmod +x gradlew
       - name: Build debug APK
+        working-directory: ${{ env.PROJECT_DIR }}
         run: ./gradlew :app:assembleDebug --stacktrace
       - uses: actions/upload-artifact@v4
         with:
           name: daydrop-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
       - name: Build signed release APK
         if: env.KEYSTORE_BASE64 != ''
+        working-directory: ${{ env.PROJECT_DIR }}
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
@@ -45,5 +58,5 @@ jobs:
         if: env.KEYSTORE_BASE64 != ''
         with:
           name: daydrop-release-apk
-          path: app/build/outputs/apk/release/*.apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
